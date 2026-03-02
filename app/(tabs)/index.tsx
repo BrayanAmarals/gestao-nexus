@@ -90,8 +90,9 @@ export default function DashboardScreen() {
     const qTx = query(collection(db, 'transactions'), where('userId', '==', user.uid));
     const unsubTx = onSnapshot(qTx, (snapshot) => {
       let income = 0; let expense = 0;
+      let allIncome = 0; let allExpense = 0; // Total balance
       const now = new Date();
-      const currentDateStr = now.toISOString().split('T')[0];
+      const currentDateStr = getLocalYYYYMMDD(now);
       const currentHour = now.getHours().toString().padStart(2, '0');
       const currentMin = now.getMinutes().toString().padStart(2, '0');
       const currentTimeStr = `${currentHour}:${currentMin}`;
@@ -99,9 +100,9 @@ export default function DashboardScreen() {
 
       // For upcoming/recent transactions
       const future7 = new Date(now); future7.setDate(future7.getDate() + 7);
-      const future7Str = future7.toISOString().split('T')[0];
+      const future7Str = getLocalYYYYMMDD(future7);
       const past7 = new Date(now); past7.setDate(past7.getDate() - 7);
-      const past7Str = past7.toISOString().split('T')[0];
+      const past7Str = getLocalYYYYMMDD(past7);
       const upcoming: DashTx[] = [];
       const recent: DashTx[] = [];
 
@@ -112,9 +113,14 @@ export default function DashboardScreen() {
         if (d.date > currentDateStr) isFuture = true;
         else if (d.date === currentDateStr && (d.time || '00:00') > currentTimeStr) isFuture = true;
 
-        if (!isFuture && d.date.startsWith(thisMonthPrefix)) {
-          if (d.type === 'income') income += d.amount;
-          if (d.type === 'expense') expense += d.amount;
+        if (!isFuture) {
+          if (d.type === 'income') allIncome += d.amount;
+          if (d.type === 'expense') allExpense += d.amount;
+
+          if (d.date.startsWith(thisMonthPrefix)) {
+            if (d.type === 'income') income += d.amount;
+            if (d.type === 'expense') expense += d.amount;
+          }
         }
 
         // Collect upcoming (today to +7 days)
@@ -137,6 +143,8 @@ export default function DashboardScreen() {
 
       setTotalIncome(income);
       setTotalExpense(expense);
+      // Hack carefully to store the all-time balance in a new state
+      setCurrentBalanceState(allIncome - allExpense);
 
       let score = 50;
       if (income > 0) {
@@ -171,10 +179,15 @@ export default function DashboardScreen() {
       setTodayHabits(today);
     });
 
-    const qEvents = query(collection(db, 'events'), where('userId', '==', user.uid), where('date', '==', todayStr));
+    const qEvents = query(collection(db, 'events'), where('userId', '==', user.uid));
     const unsubEvents = onSnapshot(qEvents, (snap) => {
       const events: RoutineEvent[] = [];
-      snap.forEach(d => events.push({ id: d.id, ...d.data() } as RoutineEvent));
+      snap.forEach(d => {
+        const data = d.data();
+        if (data.date === todayStr) {
+          events.push({ id: d.id, ...data } as RoutineEvent);
+        }
+      });
       events.sort((a, b) => a.startTime.localeCompare(b.startTime));
       setTodayEvents(events);
     });
@@ -187,10 +200,15 @@ export default function DashboardScreen() {
       setCompletedGoalsCount(g.filter(x => x.completed).length);
     });
 
-    const qBooks = query(collection(db, 'books'), where('userId', '==', user.uid), where('status', '==', 'reading'));
+    const qBooks = query(collection(db, 'books'), where('userId', '==', user.uid));
     const unsubBooks = onSnapshot(qBooks, (snap) => {
       const b: Book[] = [];
-      snap.forEach(d => b.push({ id: d.id, ...d.data() } as Book));
+      snap.forEach(d => {
+        const data = d.data();
+        if (data.status === 'reading') {
+          b.push({ id: d.id, ...data } as Book);
+        }
+      });
       setReadingBooks(b);
     });
 
@@ -199,7 +217,9 @@ export default function DashboardScreen() {
     };
   }, []);
 
-  const currentBalance = totalIncome - totalExpense;
+  const [currentBalanceState, setCurrentBalanceState] = useState(0);
+
+  const currentBalance = currentBalanceState;
   const formatBRL = (val: number) => val.toFixed(2).replace('.', ',');
   const todayStr = getLocalYYYYMMDD(new Date());
   const habitsTotal = todayHabits.length;
@@ -446,8 +466,7 @@ export default function DashboardScreen() {
                 <TouchableOpacity
                   key={h.id}
                   activeOpacity={0.7}
-                  onPress={() => router.push('/(tabs)/routine')}
-                  onLongPress={async () => {
+                  onPress={async () => {
                     let updatedDates = h.completedDates ? [...h.completedDates] : [];
                     if (done) {
                       updatedDates = updatedDates.filter(d => d !== todayStr);
@@ -460,6 +479,7 @@ export default function DashboardScreen() {
                       Alert.alert('Erro', 'Não foi possível atualizar o hábito.');
                     }
                   }}
+                  onLongPress={() => router.push('/(tabs)/routine')}
                   delayLongPress={600}
                   className="bg-slate-800 rounded-2xl p-4 border border-slate-700"
                   style={{ width: 140 }}
@@ -477,7 +497,15 @@ export default function DashboardScreen() {
               <TouchableOpacity
                 key={e.id}
                 activeOpacity={0.7}
-                onPress={() => router.push('/(tabs)/routine')}
+                onPress={async () => {
+                  try {
+                    await updateDoc(doc(db, 'events', e.id), { completed: !e.completed });
+                  } catch (err) {
+                    Alert.alert('Erro', 'Não foi possível atualizar o evento.');
+                  }
+                }}
+                onLongPress={() => router.push('/(tabs)/routine')}
+                delayLongPress={600}
                 className="bg-slate-800 rounded-2xl p-4 border border-slate-700"
                 style={{ width: 140, borderLeftWidth: 3, borderLeftColor: e.color || '#6366f1' }}
               >
@@ -525,7 +553,7 @@ export default function DashboardScreen() {
                   <View key={g.id}>
                     <View className="flex-row items-center">
                       <View className="w-1.5 h-1.5 rounded-full bg-amber-400 mr-2" />
-                      <Text className="text-slate-300 text-[11px] font-bold flex-1" numberOfLines={1}>{g.name}</Text>
+                      <Text className="text-slate-300 text-[11px] font-bold flex-1" numberOfLines={1}>{g.name || (g as any).title}</Text>
                     </View>
                     {pct !== null && (
                       <View className="mt-1.5 ml-3.5">

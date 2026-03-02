@@ -69,6 +69,11 @@ const formatDateBr = (dateStr: string) => {
     return `${d}/${m}/${y?.substring(2)}`;
 };
 
+const getLocalYYYYMMDD = (date: Date) => {
+    const d = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+    return d.toISOString().split('T')[0];
+};
+
 const POT_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4'];
 
 const EXPENSE_CATEGORIES = [
@@ -187,7 +192,7 @@ export default function FinanceScreen() {
 
     // ── Cálculos de Resumo ────────────────────────────────────────────────────
     const now = new Date();
-    const currentDateStr = now.toISOString().split('T')[0];
+    const currentDateStr = getLocalYYYYMMDD(now);
     const currentTimeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
     const thisMonth = currentDateStr.substring(0, 7);
 
@@ -212,7 +217,7 @@ export default function FinanceScreen() {
 
     const limitDate = new Date(now);
     limitDate.setDate(limitDate.getDate() + 7);
-    const limitDateStr = limitDate.toISOString().split('T')[0];
+    const limitDateStr = getLocalYYYYMMDD(limitDate);
 
     const upcomingTransactions = futureTransactions
         .filter(t => t.date <= limitDateStr)
@@ -270,7 +275,7 @@ export default function FinanceScreen() {
 
         setIsSubmitting(true);
 
-        const dateStr = formDate.toISOString().split('T')[0];
+        const dateStr = getLocalYYYYMMDD(formDate);
         const hours = formDate.getHours().toString().padStart(2, '0');
         const minutes = formDate.getMinutes().toString().padStart(2, '0');
         const timeStr = `${hours}:${minutes}`;
@@ -400,7 +405,7 @@ export default function FinanceScreen() {
                             currency: finalCurrency,
                             type: formType,
                             category: formCategory,
-                            date: step.toISOString().split('T')[0],
+                            date: getLocalYYYYMMDD(step),
                             time: timeStr,
                             tags: tagsArray,
                             recurrenceId,
@@ -460,7 +465,7 @@ export default function FinanceScreen() {
                             currency: finalCurrency,
                             type: formType,
                             category: formCategory,
-                            date: step.toISOString().split('T')[0],
+                            date: getLocalYYYYMMDD(step),
                             time: timeStr,
                             tags: tagsArray,
                             recurrenceId,
@@ -658,7 +663,7 @@ export default function FinanceScreen() {
                     const catColors = ['#6366f1', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#f43f5e', '#84cc16'];
 
                     // ── Cálculos de Saldo e Médias ──────────────────────────────
-                    const todayStr = today.toISOString().split('T')[0];
+                    const todayStr = getLocalYYYYMMDD(today);
                     const pastInc = pastTransactions.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
                     const pastExp = pastTransactions.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
                     const currentBalance = pastInc - pastExp;
@@ -697,7 +702,7 @@ export default function FinanceScreen() {
                         for (let i = 0; i < points; i++) {
                             const d = new Date(today);
                             d.setDate(d.getDate() - i);
-                            const dStr = d.toISOString().split('T')[0];
+                            const dStr = getLocalYYYYMMDD(d);
                             const dayTx = pastTransactions.filter(t => t.date === dStr);
                             const dayInc = dayTx.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
                             const dayExp = dayTx.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
