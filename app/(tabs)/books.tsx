@@ -1,14 +1,4 @@
 import { Feather } from '@expo/vector-icons';
-import {
-    addDoc,
-    collection,
-    deleteDoc,
-    doc,
-    onSnapshot,
-    query,
-    updateDoc,
-    where,
-} from 'firebase/firestore';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
@@ -24,7 +14,8 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
-import { auth, db } from '../../firebaseConfig';
+import { useAuth } from '../../hooks/use-auth';
+import { deleteRow, insertRow, subscribeTable, updateRow } from '../../lib/db';
 
 // ─── Types ───
 interface Book {
@@ -91,7 +82,7 @@ function getBookColor(title: string) {
 
 // ─── Main ───
 export default function BooksScreen() {
-    const user = auth.currentUser;
+    const { user } = useAuth();
     const [books, setBooks] = useState<Book[]>([]);
     const [activeTab, setActiveTab] = useState<TabType>('reading');
     const [searchVisible, setSearchVisible] = useState(false);
@@ -128,15 +119,13 @@ export default function BooksScreen() {
     // ─── Data Loading ───
     useEffect(() => {
         if (!user) return;
-        const q = query(collection(db, 'books'), where('userId', '==', user.uid));
-        const unsub = onSnapshot(q, (snap) => {
-            const b: Book[] = [];
-            snap.forEach(d => b.push({ id: d.id, ...d.data() } as Book));
+        const unsub = subscribeTable('books', user.id, (rows) => {
+            const b = rows as Book[];
             b.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-            setBooks(b);
+            setBooks([...b]);
         });
         return () => unsub();
-    }, [user]);
+    }, [user?.id]);
 
     // ─── Counts ───
     const readingBooks = useMemo(() => books.filter(b => b.status === 'reading'), [books]);
@@ -295,7 +284,7 @@ export default function BooksScreen() {
     const handleSaveBook = async () => {
         if (!user || !formTitle.trim()) return;
         const data: any = {
-            userId: user.uid,
+            userId: user.id,
             title: formTitle.trim(),
             author: formAuthor.trim(),
             genre: formGenre,
@@ -306,7 +295,7 @@ export default function BooksScreen() {
 
         try {
             if (editingBook) {
-                await updateDoc(doc(db, 'books', editingBook.id), data);
+                await updateRow('books', editingBook.id, data);
             } else {
                 data.currentPage = 0;
                 data.rating = 0;
@@ -315,7 +304,7 @@ export default function BooksScreen() {
                 data.finishDate = formStatus === 'done' ? getLocalYYYYMMDD(new Date()) : '';
                 data.createdAt = getLocalYYYYMMDD(new Date());
                 data.favorite = false;
-                await addDoc(collection(db, 'books'), data);
+                await insertRow('books', data);
             }
             setBookModalVisible(false);
         } catch (e) {
@@ -329,7 +318,7 @@ export default function BooksScreen() {
             {
                 text: 'Excluir', style: 'destructive', onPress: async () => {
                     try {
-                        await deleteDoc(doc(db, 'books', book.id));
+                        await deleteRow('books', book.id);
                         if (detailBook?.id === book.id) setDetailBook(null);
                     } catch (e) {
                         Alert.alert('Erro', 'Não foi possível excluir.');
@@ -341,7 +330,7 @@ export default function BooksScreen() {
 
     const handleStartReading = async (book: Book) => {
         try {
-            await updateDoc(doc(db, 'books', book.id), {
+            await updateRow('books', book.id, {
                 status: 'reading',
                 startDate: getLocalYYYYMMDD(new Date()),
             });
@@ -360,7 +349,7 @@ export default function BooksScreen() {
     const handleSaveRating = async () => {
         if (!ratingBook) return;
         try {
-            await updateDoc(doc(db, 'books', ratingBook.id), {
+            await updateRow('books', ratingBook.id, {
                 status: 'done',
                 rating: ratingValue,
                 review: reviewText.trim(),
@@ -378,7 +367,7 @@ export default function BooksScreen() {
 
     const handleToggleFavorite = async (book: Book) => {
         try {
-            await updateDoc(doc(db, 'books', book.id), { favorite: !book.favorite });
+            await updateRow('books', book.id, { favorite: !book.favorite });
         } catch (e) { }
     };
 
@@ -410,7 +399,7 @@ export default function BooksScreen() {
         }
 
         try {
-            await updateDoc(doc(db, 'books', progressBook.id), updates);
+            await updateRow('books', progressBook.id, updates);
             setProgressModalVisible(false);
         } catch (e) {
             Alert.alert('Erro', 'Não foi possível atualizar.');

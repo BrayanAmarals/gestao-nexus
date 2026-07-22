@@ -1,9 +1,9 @@
 import { Feather } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { collection, doc, onSnapshot, query, updateDoc, where } from 'firebase/firestore';
 import React, { useEffect, useState } from 'react';
 import { Alert, Image, ScrollView, Text, TouchableOpacity, View } from 'react-native';
-import { auth, db } from '../../firebaseConfig';
+import { useAuth } from '../../hooks/use-auth';
+import { subscribeTable, updateRow } from '../../lib/db';
 
 function getLocalYYYYMMDD(date: Date) {
   const d = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
@@ -65,7 +65,8 @@ function isHabitDay(habit: Habit, dateStr: string) {
 
 export default function DashboardScreen() {
   const router = useRouter();
-  const userName = auth.currentUser?.email?.split('@')[0] || 'Usuário';
+  const { user } = useAuth();
+  const userName = user?.email?.split('@')[0] || 'Usuário';
 
   interface DashTx { id: string; title: string; amount: number; type: string; category: string; date: string; time?: string; currency?: string; }
 
@@ -84,11 +85,9 @@ export default function DashboardScreen() {
   const [txExpanded, setTxExpanded] = useState(false);
 
   useEffect(() => {
-    const user = auth.currentUser;
     if (!user) return;
 
-    const qTx = query(collection(db, 'transactions'), where('userId', '==', user.uid));
-    const unsubTx = onSnapshot(qTx, (snapshot) => {
+    const unsubTx = subscribeTable('transactions', user.id, (rows) => {
       let income = 0; let expense = 0;
       let allIncome = 0; let allExpense = 0; // Total balance
       const now = new Date();
@@ -106,9 +105,8 @@ export default function DashboardScreen() {
       const upcoming: DashTx[] = [];
       const recent: DashTx[] = [];
 
-      snapshot.forEach(docSnap => {
-        const d = docSnap.data();
-        const tx: DashTx = { id: docSnap.id, title: d.title, amount: d.amount, type: d.type, category: d.category, date: d.date, time: d.time, currency: d.currency };
+      rows.forEach(d => {
+        const tx: DashTx = { id: d.id, title: d.title, amount: d.amount, type: d.type, category: d.category, date: d.date, time: d.time, currency: d.currency };
         let isFuture = false;
         if (d.date > currentDateStr) isFuture = true;
         else if (d.date === currentDateStr && (d.time || '00:00') > currentTimeStr) isFuture = true;
@@ -158,20 +156,18 @@ export default function DashboardScreen() {
       setHealthScore(Math.min(100, Math.max(0, score)));
     });
 
-    const qPots = query(collection(db, 'pots'), where('userId', '==', user.uid));
-    const unsubPots = onSnapshot(qPots, (snap) => {
+    const unsubPots = subscribeTable('pots', user.id, (rows) => {
       let sum = 0;
-      snap.forEach(d => sum += d.data().balance || 0);
+      rows.forEach(d => sum += d.balance || 0);
       setTotalPots(sum);
     });
 
     const todayStr = getLocalYYYYMMDD(new Date());
-    const qHabits = query(collection(db, 'habits'), where('userId', '==', user.uid));
-    const unsubHabits = onSnapshot(qHabits, (snap) => {
+    const unsubHabits = subscribeTable('habits', user.id, (rows) => {
       const all: Habit[] = [];
       const today: Habit[] = [];
-      snap.forEach(d => {
-        const h = { id: d.id, ...d.data() } as Habit;
+      rows.forEach(d => {
+        const h = d as Habit;
         all.push(h);
         if (isHabitDay(h, todayStr)) today.push(h);
       });
@@ -179,34 +175,28 @@ export default function DashboardScreen() {
       setTodayHabits(today);
     });
 
-    const qEvents = query(collection(db, 'events'), where('userId', '==', user.uid));
-    const unsubEvents = onSnapshot(qEvents, (snap) => {
+    const unsubEvents = subscribeTable('events', user.id, (rows) => {
       const events: RoutineEvent[] = [];
-      snap.forEach(d => {
-        const data = d.data();
-        if (data.date === todayStr) {
-          events.push({ id: d.id, ...data } as RoutineEvent);
+      rows.forEach(d => {
+        if (d.date === todayStr) {
+          events.push(d as RoutineEvent);
         }
       });
       events.sort((a, b) => a.startTime.localeCompare(b.startTime));
       setTodayEvents(events);
     });
 
-    const qGoals = query(collection(db, 'goals'), where('userId', '==', user.uid));
-    const unsubGoals = onSnapshot(qGoals, (snap) => {
-      const g: Goal[] = [];
-      snap.forEach(d => g.push({ id: d.id, ...d.data() } as Goal));
+    const unsubGoals = subscribeTable('goals', user.id, (rows) => {
+      const g = rows as Goal[];
       setPendingGoals(g.filter(x => !x.completed).slice(0, 4));
       setCompletedGoalsCount(g.filter(x => x.completed).length);
     });
 
-    const qBooks = query(collection(db, 'books'), where('userId', '==', user.uid));
-    const unsubBooks = onSnapshot(qBooks, (snap) => {
+    const unsubBooks = subscribeTable('books', user.id, (rows) => {
       const b: Book[] = [];
-      snap.forEach(d => {
-        const data = d.data();
-        if (data.status === 'reading') {
-          b.push({ id: d.id, ...data } as Book);
+      rows.forEach(d => {
+        if (d.status === 'reading') {
+          b.push(d as Book);
         }
       });
       setReadingBooks(b);
@@ -215,7 +205,7 @@ export default function DashboardScreen() {
     return () => {
       unsubTx(); unsubPots(); unsubHabits(); unsubEvents(); unsubGoals(); unsubBooks();
     };
-  }, []);
+  }, [user?.id]);
 
   const [currentBalanceState, setCurrentBalanceState] = useState(0);
 
@@ -474,7 +464,7 @@ export default function DashboardScreen() {
                       updatedDates.push(todayStr);
                     }
                     try {
-                      await updateDoc(doc(db, 'habits', h.id), { completedDates: updatedDates });
+                      await updateRow('habits', h.id, { completedDates: updatedDates });
                     } catch (e) {
                       Alert.alert('Erro', 'Não foi possível atualizar o hábito.');
                     }
@@ -499,7 +489,7 @@ export default function DashboardScreen() {
                 activeOpacity={0.7}
                 onPress={async () => {
                   try {
-                    await updateDoc(doc(db, 'events', e.id), { completed: !e.completed });
+                    await updateRow('events', e.id, { completed: !e.completed });
                   } catch (err) {
                     Alert.alert('Erro', 'Não foi possível atualizar o evento.');
                   }

@@ -1,34 +1,29 @@
 import { router, useRootNavigationState } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { createUserWithEmailAndPassword, onAuthStateChanged, signInWithEmailAndPassword } from 'firebase/auth';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { auth } from '../firebaseConfig';
+import { useAuth } from '../hooks/use-auth';
+import { supabase } from '../lib/supabase';
 
 export default function LoginScreen() {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [loading, setLoading] = useState(false);
     const [isLogin, setIsLogin] = useState(true);
-    const [isChecking, setIsChecking] = useState(true);
 
     const rootNavigationState = useRootNavigationState();
+    const { session, loading: authLoading } = useAuth();
 
-    // Verificar se o usuário já está logado
+    // Se já existe sessão ativa, vai direto para o app.
     useEffect(() => {
         if (!rootNavigationState?.key) return;
+        if (authLoading) return;
+        if (session) {
+            router.replace('/(tabs)');
+        }
+    }, [rootNavigationState?.key, authLoading, session]);
 
-        const unsubscribe = onAuthStateChanged(auth, (user) => {
-            if (user) {
-                router.replace('/(tabs)');
-            } else {
-                setIsChecking(false);
-            }
-        });
-        return unsubscribe;
-    }, [rootNavigationState?.key]);
-
-    if (isChecking) {
+    if (authLoading || session) {
         return (
             <View className="flex-1 bg-slate-900 justify-center items-center">
                 <ActivityIndicator size="large" color="#6366f1" />
@@ -44,11 +39,14 @@ export default function LoginScreen() {
         }
         setLoading(true);
         try {
-            await signInWithEmailAndPassword(auth, email, password);
-            // Se der certo, vai para tela principal
+            const { error } = await supabase.auth.signInWithPassword({
+                email: email.trim(),
+                password,
+            });
+            if (error) throw error;
             router.replace('/(tabs)');
         } catch (error: any) {
-            Alert.alert('Erro no Login', error.message);
+            Alert.alert('Erro no Login', error.message ?? 'Não foi possível entrar.');
         } finally {
             setLoading(false);
         }
@@ -62,11 +60,26 @@ export default function LoginScreen() {
         }
         setLoading(true);
         try {
-            await createUserWithEmailAndPassword(auth, email, password);
-            Alert.alert('Sucesso', 'Conta criada com sucesso!');
-            router.replace('/(tabs)');
+            const { data, error } = await supabase.auth.signUp({
+                email: email.trim(),
+                password,
+            });
+            if (error) throw error;
+
+            if (data.session) {
+                // Cadastro com login imediato (confirmação de e-mail desativada).
+                Alert.alert('Sucesso', 'Conta criada com sucesso!');
+                router.replace('/(tabs)');
+            } else {
+                // Projeto exige confirmação de e-mail antes do primeiro login.
+                Alert.alert(
+                    'Confirme seu e-mail',
+                    'Conta criada! Enviamos um link de confirmação para o seu e-mail. Confirme e depois faça login.'
+                );
+                setIsLogin(true);
+            }
         } catch (error: any) {
-            Alert.alert('Erro no Cadastro', error.message);
+            Alert.alert('Erro no Cadastro', error.message ?? 'Não foi possível criar a conta.');
         } finally {
             setLoading(false);
         }

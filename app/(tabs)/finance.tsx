@@ -1,20 +1,6 @@
 import { Feather } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Picker } from '@react-native-picker/picker';
-import { onAuthStateChanged } from 'firebase/auth';
-import {
-    addDoc,
-    collection,
-    deleteDoc,
-    doc,
-    getDocs,
-    onSnapshot,
-    query,
-    serverTimestamp,
-    updateDoc,
-    where,
-    writeBatch,
-} from 'firebase/firestore';
 import React, { useEffect, useState } from 'react';
 import {
     ActivityIndicator,
@@ -33,7 +19,8 @@ import { LineChart } from 'react-native-gifted-charts';
 import Svg, { Circle, Path } from 'react-native-svg';
 import type { Transaction } from '../../components/TransactionsTable';
 import TransactionsTable from '../../components/TransactionsTable';
-import { auth, db } from '../../firebaseConfig';
+import { useAuth } from '../../hooks/use-auth';
+import { deleteRow, deleteWhere, insertRow, insertRows, subscribeTable, updateRow, updateWhere } from '../../lib/db';
 
 LocaleConfig.locales['pt-br'] = {
     monthNames: ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'],
@@ -90,6 +77,7 @@ const screenWidth = Dimensions.get('window').width;
 // ── Componente Principal ──────────────────────────────────────────────────────
 
 export default function FinanceScreen() {
+    const { user } = useAuth();
     // Tab principal
     const [activeTab, setActiveTab] = useState<'dashboard' | 'tables' | 'simulation' | 'pots'>('dashboard');
     const [showFutureInTables, setShowFutureInTables] = useState(false);
@@ -159,36 +147,29 @@ export default function FinanceScreen() {
 
     // ── Firestore: Auth + Transações + Pots ──────────────────────────────────
     useEffect(() => {
-        const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
-            if (!user) {
-                setLoadingTransactions(false);
-                setLoadingPots(false);
-                return;
-            }
+        if (!user) {
+            setLoadingTransactions(false);
+            setLoadingPots(false);
+            return;
+        }
 
-            const qTx = query(collection(db, 'transactions'), where('userId', '==', user.uid));
-            const unsubscribeTx = onSnapshot(qTx, (snap) => {
-                const data: Transaction[] = snap.docs.map(d => ({ id: d.id, ...d.data() } as Transaction));
-                data.sort((a, b) => {
-                    if (b.date !== a.date) return b.date.localeCompare(a.date);
-                    return (b.time || '').localeCompare(a.time || '');
-                });
-                setTransactions(data);
-                setLoadingTransactions(false);
-            }, (err) => { console.error(err); setLoadingTransactions(false); });
+        const unsubscribeTx = subscribeTable('transactions', user.id, (rows) => {
+            const data = rows as Transaction[];
+            data.sort((a, b) => {
+                if (b.date !== a.date) return b.date.localeCompare(a.date);
+                return (b.time || '').localeCompare(a.time || '');
+            });
+            setTransactions(data);
+            setLoadingTransactions(false);
+        }, (err) => { console.error(err); setLoadingTransactions(false); });
 
-            const qPots = query(collection(db, 'pots'), where('userId', '==', user.uid));
-            const unsubscribePots = onSnapshot(qPots, (snap) => {
-                const data: Pot[] = snap.docs.map(d => ({ id: d.id, ...d.data() } as Pot));
-                setPots(data);
-                setLoadingPots(false);
-            }, (err) => { console.error(err); setLoadingPots(false); });
+        const unsubscribePots = subscribeTable('pots', user.id, (rows) => {
+            setPots(rows as Pot[]);
+            setLoadingPots(false);
+        }, (err) => { console.error(err); setLoadingPots(false); });
 
-            return () => { unsubscribeTx(); unsubscribePots(); };
-        });
-
-        return () => unsubscribeAuth();
-    }, []);
+        return () => { unsubscribeTx(); unsubscribePots(); };
+    }, [user?.id]);
 
     // ── Cálculos de Resumo ────────────────────────────────────────────────────
     const now = new Date();
@@ -270,7 +251,6 @@ export default function FinanceScreen() {
 
         if (isNaN(amountRaw) || amountRaw <= 0) { Alert.alert('Aviso', 'Informe um valor válido.'); return; }
 
-        const user = auth.currentUser;
         if (!user) return;
 
         setIsSubmitting(true);
@@ -319,26 +299,19 @@ export default function FinanceScreen() {
 
                 if (editRecurrenceId && editApplyToAll) {
                     // Edita TODOS da série
-                    const qRec = query(collection(db, 'transactions'), where('recurrenceId', '==', editRecurrenceId));
-                    const snap = await getDocs(qRec);
-                    const batch = writeBatch(db);
-                    snap.forEach(d => {
-                        batch.update(d.ref, {
-                            title: formTitle.trim(),
-                            description: finalDescription,
-                            amount: finalAmount,
-                            currency: finalCurrency,
-                            type: formType,
-                            category: formCategory,
-                            time: timeStr,
-                            tags: tagsArray,
-                        });
+                    await updateWhere('transactions', 'recurrenceId', editRecurrenceId, {
+                        title: formTitle.trim(),
+                        description: finalDescription,
+                        amount: finalAmount,
+                        currency: finalCurrency,
+                        type: formType,
+                        category: formCategory,
+                        time: timeStr,
+                        tags: tagsArray,
                     });
-                    await batch.commit();
                 } else {
                     // Edita só esta
-                    const ref = doc(db, 'transactions', editTransactionId);
-                    await updateDoc(ref, {
+                    await updateRow('transactions', editTransactionId, {
                         title: formTitle.trim(),
                         description: finalDescription,
                         amount: finalAmount,
@@ -355,7 +328,7 @@ export default function FinanceScreen() {
                         if (amountDiff !== 0) {
                             const potTarget = pots.find(p => p.id === originalTx.potId);
                             if (potTarget) {
-                                await updateDoc(doc(db, 'pots', potTarget.id), {
+                                await updateRow('pots', potTarget.id, {
                                     balance: (typeof potTarget.balance === 'number' ? potTarget.balance : 0) + amountDiff,
                                 });
                             }
@@ -367,8 +340,8 @@ export default function FinanceScreen() {
                 const potTarget = pots.find(p => p.id === formSelectedPotId);
                 if (!potTarget) return;
 
-                await addDoc(collection(db, 'transactions'), {
-                    userId: user.uid,
+                await insertRow('transactions', {
+                    userId: user.id,
                     title: formTitle.trim(),
                     description: finalDescription,
                     amount: finalAmount,
@@ -380,25 +353,23 @@ export default function FinanceScreen() {
                     date: dateStr,
                     time: timeStr,
                     tags: tagsArray,
-                    createdAt: serverTimestamp(),
                 });
 
-                await updateDoc(doc(db, 'pots', potTarget.id), {
+                await updateRow('pots', potTarget.id, {
                     balance: (typeof potTarget.balance === 'number' ? potTarget.balance : 0) + finalAmount,
                 });
             } else {
                 // Nova transação (simples ou recorrente ou parcelada)
-                const recurrenceId = (formIsRecurring || formIsInstallment) ? `rec_${user.uid}_${Date.now()}` : null;
-                const batch = writeBatch(db);
+                const recurrenceId = (formIsRecurring || formIsInstallment) ? `rec_${user.id}_${Date.now()}` : null;
+                const rows: any[] = [];
 
                 if (formIsInstallment) {
                     const countLimit = parseInt(formInstallmentCount) || 2;
                     let step = new Date(formDate);
 
                     for (let i = 1; i <= countLimit; i++) {
-                        const ref = doc(collection(db, 'transactions'));
-                        batch.set(ref, {
-                            userId: user.uid,
+                        rows.push({
+                            userId: user.id,
                             title: formTitle.trim(),
                             description: finalDescription,
                             amount: finalAmount,
@@ -410,14 +381,12 @@ export default function FinanceScreen() {
                             tags: tagsArray,
                             recurrenceId,
                             installments: { current: i, total: countLimit },
-                            createdAt: serverTimestamp(),
                         });
                         step.setMonth(step.getMonth() + 1);
                     }
                 } else if (!formIsRecurring) {
-                    const docRef = doc(collection(db, 'transactions'));
-                    batch.set(docRef, {
-                        userId: user.uid,
+                    rows.push({
+                        userId: user.id,
                         title: formTitle.trim(),
                         description: finalDescription,
                         amount: finalAmount,
@@ -428,7 +397,6 @@ export default function FinanceScreen() {
                         time: timeStr,
                         tags: tagsArray,
                         recurrenceId: null,
-                        createdAt: serverTimestamp(),
                     });
                 } else {
                     const limitDate = formRecurrenceEndDate
@@ -456,9 +424,8 @@ export default function FinanceScreen() {
                     };
 
                     while (step <= limitDate && count < 730) {
-                        const ref = doc(collection(db, 'transactions'));
-                        batch.set(ref, {
-                            userId: user.uid,
+                        rows.push({
+                            userId: user.id,
                             title: formTitle.trim(),
                             description: finalDescription,
                             amount: finalAmount,
@@ -469,14 +436,13 @@ export default function FinanceScreen() {
                             time: timeStr,
                             tags: tagsArray,
                             recurrenceId,
-                            createdAt: serverTimestamp(),
                         });
                         step = advance(step);
                         count++;
                     }
                 }
 
-                await batch.commit();
+                await insertRows('transactions', rows);
             }
 
             setAddModalVisible(false);
@@ -493,7 +459,7 @@ export default function FinanceScreen() {
             if (transaction.potId) {
                 const potTarget = pots.find(p => p.id === transaction.potId);
                 if (potTarget) {
-                    await updateDoc(doc(db, 'pots', potTarget.id), {
+                    await updateRow('pots', potTarget.id, {
                         balance: potTarget.balance - transaction.amount,
                     });
                 }
@@ -512,7 +478,7 @@ export default function FinanceScreen() {
                         onPress: async () => {
                             try {
                                 await revertPotBalance(t);
-                                await deleteDoc(doc(db, 'transactions', t.id));
+                                await deleteRow('transactions', t.id);
                             }
                             catch (e: any) { Alert.alert('Erro', e.message); }
                         }
@@ -522,20 +488,9 @@ export default function FinanceScreen() {
                         style: 'destructive',
                         onPress: async () => {
                             try {
-                                const q = query(collection(db, 'transactions'), where('recurrenceId', '==', t.recurrenceId));
-                                const snap = await getDocs(q);
-                                const batch = writeBatch(db);
                                 // Para caixinhas com repetição (caso existam futuramente) precisaria fazer loop e abater
                                 // mas como a inserção de Caixinha atual *nao suporta* repetição, isso é seguro
-                                snap.forEach(d => {
-                                    const data = d.data();
-                                    if (data.potId) {
-                                        // Pega o snapshot local mais recente ou faz manualmente, 
-                                        // porem nao usamos caixinha com repetição ainda na API
-                                    }
-                                    batch.delete(d.ref);
-                                });
-                                await batch.commit();
+                                await deleteWhere('transactions', 'recurrenceId', t.recurrenceId);
                             } catch (e: any) { Alert.alert('Erro', e.message); }
                         }
                     },
@@ -549,7 +504,7 @@ export default function FinanceScreen() {
                     onPress: async () => {
                         try {
                             await revertPotBalance(t);
-                            await deleteDoc(doc(db, 'transactions', t.id));
+                            await deleteRow('transactions', t.id);
                         }
                         catch (e: any) { Alert.alert('Erro', e.message); }
                     }
@@ -580,20 +535,19 @@ export default function FinanceScreen() {
             const deposit = parseFloat(potDeposit.replace(',', '.')) || 0;
             if (editPotId) {
                 const existing = pots.find(p => p.id === editPotId);
-                await updateDoc(doc(db, 'pots', editPotId), {
+                await updateRow('pots', editPotId, {
                     title: potTitle.trim(),
                     goal: potGoal ? parseFloat(potGoal.replace(',', '.')) : null,
                     color: potColor,
                     balance: (existing?.balance || 0) + deposit,
                 });
             } else {
-                await addDoc(collection(db, 'pots'), {
+                await insertRow('pots', {
                     title: potTitle.trim(),
                     goal: potGoal ? parseFloat(potGoal.replace(',', '.')) : null,
                     color: potColor,
                     balance: deposit,
-                    userId: auth.currentUser?.uid,
-                    createdAt: new Date().toISOString(),
+                    userId: user?.id,
                 });
             }
             setPotModalVisible(false);
@@ -611,7 +565,7 @@ export default function FinanceScreen() {
             {
                 text: 'Excluir', style: 'destructive',
                 onPress: async () => {
-                    try { await deleteDoc(doc(db, 'pots', p.id)); }
+                    try { await deleteRow('pots', p.id); }
                     catch (e: any) { Alert.alert('Erro', e.message); }
                 }
             }

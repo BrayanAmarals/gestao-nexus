@@ -1,9 +1,9 @@
 import { Feather } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { addDoc, collection, deleteDoc, doc, onSnapshot, query, where } from 'firebase/firestore';
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Alert, Dimensions, KeyboardAvoidingView, Modal, Platform, ScrollView, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { auth, db } from '../firebaseConfig';
+import { useAuth } from '../hooks/use-auth';
+import { deleteRow, insertRow, subscribeTable } from '../lib/db';
 
 const MONTHS_PT = [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -70,6 +70,7 @@ const AgendaScreen = forwardRef(({ initialDate }: { initialDate?: string | null 
     useImperativeHandle(ref, () => ({
         openAddEvent: () => setModalVisible(true),
     }));
+    const { user } = useAuth();
     const [events, setEvents] = useState<AppEvent[]>([]);
     const [currentMonth, setCurrentMonth] = useState(new Date().getMonth());
     const [currentYear, setCurrentYear] = useState(new Date().getFullYear());
@@ -113,20 +114,14 @@ const AgendaScreen = forwardRef(({ initialDate }: { initialDate?: string | null 
     const cellWidth = (screenWidth - 2) / 7;
 
     useEffect(() => {
-        const user = auth.currentUser;
         if (!user) return;
 
-        const q = query(collection(db, 'agenda'), where('userId', '==', user.uid));
-        const unsubscribe = onSnapshot(q, (snapshot) => {
-            const evts: AppEvent[] = [];
-            snapshot.forEach((docSnap) => {
-                evts.push({ id: docSnap.id, ...docSnap.data() } as AppEvent);
-            });
-            setEvents(evts);
+        const unsubscribe = subscribeTable('agenda', user.id, (rows) => {
+            setEvents(rows as AppEvent[]);
         });
 
         return () => unsubscribe();
-    }, []);
+    }, [user?.id]);
 
     // Auto-scroll to current hour when timeline opens
     useEffect(() => {
@@ -205,13 +200,12 @@ const AgendaScreen = forwardRef(({ initialDate }: { initialDate?: string | null 
     }, [events]);
 
     const handleSaveEvent = async () => {
-        const user = auth.currentUser;
         if (!user || !title.trim()) return;
         try {
             const fmtTime = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
             const fmtDate = (d: Date) => d.toISOString().split('T')[0];
             const eventData: any = {
-                userId: user.uid, title, description, isAllDay,
+                userId: user.id, title, description, isAllDay,
                 date: fmtDate(startDate), startTime: fmtTime(startTime),
                 endTime: fmtTime(endTime), repeat, color: selectedColor,
                 createdAt: new Date().toISOString()
@@ -221,7 +215,7 @@ const AgendaScreen = forwardRef(({ initialDate }: { initialDate?: string | null 
                 if (repeatDays.length > 0) eventData.repeatDays = repeatDays;
             }
             if (repeatEndDate) eventData.repeatEndDate = fmtDate(repeatEndDate);
-            await addDoc(collection(db, 'agenda'), eventData);
+            await insertRow('agenda', eventData);
             closeModal();
         } catch (error) {
             console.error('Erro ao salvar evento:', error);
@@ -229,7 +223,7 @@ const AgendaScreen = forwardRef(({ initialDate }: { initialDate?: string | null 
     };
 
     const handleDeleteEvent = async (id: string) => {
-        try { await deleteDoc(doc(db, 'agenda', id)); } catch (e) { console.error('Erro:', e); }
+        try { await deleteRow('agenda', id); } catch (e) { console.error('Erro:', e); }
     };
 
     const closeModal = () => {

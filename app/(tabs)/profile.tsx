@@ -1,16 +1,17 @@
 import { Feather } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { signOut } from 'firebase/auth';
 import React from 'react';
 import { ScrollView, Text, TouchableOpacity, View } from 'react-native';
-import { auth } from '../../firebaseConfig';
+import { useAuth } from '../../hooks/use-auth';
+import { supabase } from '../../lib/supabase';
 
 export default function ProfileScreen() {
-    const userName = auth.currentUser?.email?.split('@')[0] || 'Usuário';
+    const { user } = useAuth();
+    const userName = user?.email?.split('@')[0] || 'Usuário';
 
     const handleLogout = async () => {
         try {
-            await signOut(auth);
+            await supabase.auth.signOut();
             router.replace('/');
         } catch (e) {
             console.error(e);
@@ -24,7 +25,7 @@ export default function ProfileScreen() {
                     <Text className="text-white text-4xl font-bold uppercase">{userName.charAt(0)}</Text>
                 </View>
                 <Text className="text-white text-2xl font-bold capitalize">{userName}</Text>
-                <Text className="text-slate-400">{auth.currentUser?.email}</Text>
+                <Text className="text-slate-400">{user?.email}</Text>
             </View>
 
             {/* Configurações */}

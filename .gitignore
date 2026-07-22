@@ -33,6 +33,9 @@ yarn-error.*
 # local env files
 .env*.local
 
+# MCP config (contains access token)
+.mcp.json
+
 # typescript
 *.tsbuildinfo
 

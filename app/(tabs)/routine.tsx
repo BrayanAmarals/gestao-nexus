@@ -1,12 +1,12 @@
 import { Feather, Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { addDoc, collection, deleteDoc, doc, onSnapshot, query, updateDoc, where } from 'firebase/firestore';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import AgendaTabContent from '../../components/AgendaTabContent';
 import ErrorBoundary from '../../components/ErrorBoundary';
 import SummaryTabContent from '../../components/SummaryTabContent';
-import { auth, db } from '../../firebaseConfig';
+import { useAuth } from '../../hooks/use-auth';
+import { deleteRow, insertRow, subscribeTable, updateRow } from '../../lib/db';
 
 type TabType = 'habits' | 'agenda' | 'summary';
 type HabitConfigType = 'daily' | 'specific_days';
@@ -475,7 +475,7 @@ const MeditationProgressModalComponent = ({ h, currentProgress, goal, percentage
 };
 
 export default function RoutineScreen() {
-    const user = auth.currentUser;
+    const { user } = useAuth();
     const [activeTab, setActiveTab] = useState<TabType>('summary');
     const [agendaInitialDate, setAgendaInitialDate] = useState<string | null>(null);
     const agendaRef = useRef<any>(null);
@@ -573,7 +573,7 @@ export default function RoutineScreen() {
         const newProgress = Math.max(0, currentProgress + valToAdd);
 
         const updates: any = {
-            [`goalProgress.${selectedDateStr}`]: newProgress
+            goalProgress: { ...currentDict, [selectedDateStr]: newProgress }
         };
 
         // Se a meta foi atingida ou ultrapassada e ainda não consta como concluído, vamos marcar
@@ -585,7 +585,7 @@ export default function RoutineScreen() {
             }
         }
 
-        await updateDoc(doc(db, "habits", h.id), updates);
+        await updateRow('habits', h.id, updates);
         setProgressModalVisible(false);
     };
 
@@ -596,13 +596,8 @@ export default function RoutineScreen() {
             return;
         }
 
-        const q = query(collection(db, "habits"), where("userId", "==", user.uid));
-        const unsubscribe = onSnapshot(q, (snapshot) => {
-            const data: Habit[] = [];
-            snapshot.forEach((doc) => {
-                data.push({ id: doc.id, ...doc.data() } as Habit);
-            });
-            setHabits(data);
+        const unsubscribe = subscribeTable('habits', user.id, (rows) => {
+            setHabits(rows as Habit[]);
             setLoading(false);
         }, (error) => {
             console.error(error);
@@ -610,7 +605,7 @@ export default function RoutineScreen() {
         });
 
         return () => unsubscribe();
-    }, [user]);
+    }, [user?.id]);
 
     // Derived Habits for Checklist
     const todaysHabits = useMemo(() => {
@@ -647,7 +642,7 @@ export default function RoutineScreen() {
         }
 
         try {
-            await updateDoc(doc(db, "habits", habit.id), {
+            await updateRow('habits', habit.id, {
                 completedDates: updatedDates
             });
         } catch (e) {
@@ -662,7 +657,7 @@ export default function RoutineScreen() {
                 text: "Excluir",
                 style: "destructive",
                 onPress: async () => {
-                    await deleteDoc(doc(db, "habits", habitId));
+                    await deleteRow('habits', habitId);
                     setModalVisible(false);
                 }
             }
@@ -681,7 +676,7 @@ export default function RoutineScreen() {
 
         try {
             if (isEditing && editingHabitId) {
-                await updateDoc(doc(db, "habits", editingHabitId), {
+                await updateRow('habits', editingHabitId, {
                     title: newTitle,
                     templateId: newTemplateId,
                     configType: newConfigType,
@@ -691,10 +686,10 @@ export default function RoutineScreen() {
                     ...(isGoal ? { goalValue: parseFloat(goalValue.replace(',', '.')), goalUnit } : {})
                 });
             } else {
-                await addDoc(collection(db, "habits"), {
+                await insertRow('habits', {
                     title: newTitle,
                     templateId: newTemplateId,
-                    userId: user?.uid,
+                    userId: user?.id,
                     createdAt: new Date().toISOString(),
                     configType: newConfigType,
                     selectedDays: newSelectedDays,

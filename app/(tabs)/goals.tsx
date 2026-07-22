@@ -1,15 +1,5 @@
 ﻿import { Feather } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import {
-    addDoc,
-    collection,
-    deleteDoc,
-    doc,
-    onSnapshot,
-    query,
-    updateDoc,
-    where,
-} from 'firebase/firestore';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
     Alert,
@@ -22,7 +12,8 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
-import { auth, db } from '../../firebaseConfig';
+import { useAuth } from '../../hooks/use-auth';
+import { deleteRow, insertRow, subscribeTable, updateRow } from '../../lib/db';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 interface Goal {
@@ -74,7 +65,7 @@ function daysRemaining(deadline: string) {
 
 // ── Componente Principal ─────────────────────────────────────────────────────
 export default function GoalsScreen() {
-    const user = auth.currentUser;
+    const { user } = useAuth();
     const [groups, setGroups] = useState<GoalGroup[]>([]);
     const [goals, setGoals] = useState<Goal[]>([]);
 
@@ -109,23 +100,18 @@ export default function GoalsScreen() {
     // ── Data Loading ─────────────────────────────────────────────────────────
     useEffect(() => {
         if (!user) return;
-        const gQ = query(collection(db, 'goalGroups'), where('userId', '==', user.uid));
-        const unsub1 = onSnapshot(gQ, (snap) => {
-            const g: GoalGroup[] = [];
-            snap.forEach(d => g.push({ id: d.id, ...d.data() } as GoalGroup));
+        const unsub1 = subscribeTable('goalGroups', user.id, (rows) => {
+            const g = rows as GoalGroup[];
             g.sort((a, b) => b.name.localeCompare(a.name));
-            setGroups(g);
+            setGroups([...g]);
         });
 
-        const glQ = query(collection(db, 'goals'), where('userId', '==', user.uid));
-        const unsub2 = onSnapshot(glQ, (snap) => {
-            const gl: Goal[] = [];
-            snap.forEach(d => gl.push({ id: d.id, ...d.data() } as Goal));
-            setGoals(gl);
+        const unsub2 = subscribeTable('goals', user.id, (rows) => {
+            setGoals(rows as Goal[]);
         });
 
         return () => { unsub1(); unsub2(); };
-    }, [user]);
+    }, [user?.id]);
 
     // ── Computed ─────────────────────────────────────────────────────────────
     const totalStars = useMemo(() => goals.filter(g => g.completed).length, [goals]);
@@ -158,10 +144,10 @@ export default function GoalsScreen() {
         if (!user || !groupName.trim()) return;
         try {
             if (editingGroup) {
-                await updateDoc(doc(db, 'goalGroups', editingGroup.id), { name: groupName.trim() });
+                await updateRow('goalGroups', editingGroup.id, { name: groupName.trim() });
             } else {
-                await addDoc(collection(db, 'goalGroups'), {
-                    userId: user.uid,
+                await insertRow('goalGroups', {
+                    userId: user.id,
                     name: groupName.trim(),
                     createdAt: getLocalYYYYMMDD(new Date()),
                 });
@@ -186,9 +172,9 @@ export default function GoalsScreen() {
                         try {
                             const gls = goals.filter(g => g.groupId === group.id);
                             for (const gl of gls) {
-                                await deleteDoc(doc(db, 'goals', gl.id));
+                                await deleteRow('goals', gl.id);
                             }
-                            await deleteDoc(doc(db, 'goalGroups', group.id));
+                            await deleteRow('goalGroups', group.id);
                             if (expandedGroupId === group.id) setExpandedGroupId(null);
                         } catch (e) {
                             Alert.alert('Erro', 'Não foi possível excluir.');
@@ -231,7 +217,7 @@ export default function GoalsScreen() {
     const handleSaveGoal = async () => {
         if (!user || !addingToGroup || !goalName.trim()) return;
         const data: any = {
-            userId: user.uid,
+            userId: user.id,
             groupId: addingToGroup.id,
             name: goalName.trim(),
             description: goalDescription.trim(),
@@ -243,13 +229,13 @@ export default function GoalsScreen() {
         };
         try {
             if (editingGoal) {
-                await updateDoc(doc(db, 'goals', editingGoal.id), data);
+                await updateRow('goals', editingGoal.id, data);
             } else {
                 data.progress = 0;
                 data.completed = false;
                 data.completedAt = '';
                 data.createdAt = getLocalYYYYMMDD(new Date());
-                await addDoc(collection(db, 'goals'), data);
+                await insertRow('goals', data);
             }
             setGoalModalVisible(false);
         } catch (e) {
@@ -263,7 +249,7 @@ export default function GoalsScreen() {
             {
                 text: 'Excluir', style: 'destructive', onPress: async () => {
                     try {
-                        await deleteDoc(doc(db, 'goals', goal.id));
+                        await deleteRow('goals', goal.id);
                     } catch (e) {
                         Alert.alert('Erro', 'Não foi possível excluir.');
                     }
@@ -275,14 +261,14 @@ export default function GoalsScreen() {
     const handleToggleComplete = async (goal: Goal) => {
         try {
             if (goal.completed) {
-                await updateDoc(doc(db, 'goals', goal.id), { completed: false, completedAt: '' });
+                await updateRow('goals', goal.id, { completed: false, completedAt: '' });
             } else {
                 if (goal.hasProgress && goal.progress < goal.progressTotal) {
                     Alert.alert('Atenção', 'O progresso ainda não foi alcançado. Deseja concluir mesmo assim?', [
                         { text: 'Cancelar', style: 'cancel' },
                         {
                             text: 'Concluir', onPress: async () => {
-                                await updateDoc(doc(db, 'goals', goal.id), {
+                                await updateRow('goals', goal.id, {
                                     completed: true,
                                     completedAt: getLocalYYYYMMDD(new Date()),
                                     progress: goal.progressTotal,
@@ -292,7 +278,7 @@ export default function GoalsScreen() {
                     ]);
                     return;
                 }
-                await updateDoc(doc(db, 'goals', goal.id), {
+                await updateRow('goals', goal.id, {
                     completed: true,
                     completedAt: getLocalYYYYMMDD(new Date()),
                 });
@@ -331,7 +317,7 @@ export default function GoalsScreen() {
         }
 
         try {
-            await updateDoc(doc(db, 'goals', progressGoal.id), updates);
+            await updateRow('goals', progressGoal.id, updates);
             setProgressModalVisible(false);
         } catch (e) {
             Alert.alert('Erro', 'Não foi possível atualizar o progresso.');

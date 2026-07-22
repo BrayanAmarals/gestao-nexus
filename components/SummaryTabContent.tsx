@@ -1,8 +1,8 @@
 import { Feather } from '@expo/vector-icons';
-import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Modal, ScrollView, Text, TouchableOpacity, View } from 'react-native';
-import { auth, db } from '../firebaseConfig';
+import { useAuth } from '../hooks/use-auth';
+import { subscribeTable } from '../lib/db';
 
 // ─── Types ───
 interface Habit {
@@ -168,6 +168,7 @@ interface SummaryProps {
 }
 
 const SummaryTabContent = ({ onNavigateToAgenda }: SummaryProps) => {
+    const { user } = useAuth();
     const [habits, setHabits] = useState<Habit[]>([]);
     const [events, setEvents] = useState<AppEvent[]>([]);
     const [detailEvent, setDetailEvent] = useState<AppEvent | null>(null);
@@ -178,26 +179,18 @@ const SummaryTabContent = ({ onNavigateToAgenda }: SummaryProps) => {
     const pulseAnim = useRef(new Animated.Value(1)).current;
 
     useEffect(() => {
-        const user = auth.currentUser;
         if (!user) return;
 
-        const habitsQ = query(collection(db, 'habits'), where('userId', '==', user.uid));
-        const eventsQ = query(collection(db, 'agenda'), where('userId', '==', user.uid));
-
-        const unsub1 = onSnapshot(habitsQ, (snap) => {
-            const h: Habit[] = [];
-            snap.forEach(d => h.push({ id: d.id, ...d.data() } as Habit));
-            setHabits(h);
+        const unsub1 = subscribeTable('habits', user.id, (rows) => {
+            setHabits(rows as Habit[]);
         });
 
-        const unsub2 = onSnapshot(eventsQ, (snap) => {
-            const e: AppEvent[] = [];
-            snap.forEach(d => e.push({ id: d.id, ...d.data() } as AppEvent));
-            setEvents(e);
+        const unsub2 = subscribeTable('agenda', user.id, (rows) => {
+            setEvents(rows as AppEvent[]);
         });
 
         return () => { unsub1(); unsub2(); };
-    }, []);
+    }, [user?.id]);
 
     // Auto-scroll timeline to current hour
     useEffect(() => {
